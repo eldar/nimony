@@ -26,6 +26,22 @@ type
     uses*: Table[SymId, HashSet[SymId]]
     roots*: HashSet[SymId]
     offers*: HashSet[SymId] # generic instances that are offered by this module
+    initForwards*: seq[SymId]
+      ## Empty for a module that has an init proc. A module that has nothing
+      ## to run at startup has no init proc; then this is the name its init
+      ## proc would have, followed by the init procs of the modules it
+      ## imports, in import order. Its importers still call that name, since
+      ## they are compiled without knowing this. `dce2` replaces each such
+      ## call by calls of the init procs listed here.
+
+func initProcName*(moduleSuffix: string): string =
+  ## The name of a module's init proc.
+  "`ini.0." & moduleSuffix
+
+proc isInitProc*(sym: SymId): bool =
+  ## Whether `sym` is the name of some module's init proc (`initProcName`).
+  let s = pool.symbols[sym]
+  result = s.disamb == 0 and s.module != StrId(0) and pool.strings[s.name] == "`ini"
 
 proc tr(n: var Cursor; a: var ModuleAnalysis; owner: SymId) =
   case n.kind
@@ -80,6 +96,7 @@ const
   depName = "uses"
   offerName = "offers"
   rootName = "roots"
+  initForwardsName = "initforwards"
   dceName* = "dce"
     ## Head of the analysis section hexer parks at the top of every `.x.nif`.
 
@@ -112,9 +129,9 @@ proc addSymList(dest: var TokenBuf; tag: string; syms: HashSet[SymId]) =
   dest.addParRi()
 
 proc addDceSection(dest: var TokenBuf; a: ModuleAnalysis) =
-  ## `(dce (roots …) (uses owner dep…)* (offers …))`. No line info: the
-  ## section describes symbols, not source positions, and the bytes it does
-  ## not write are bytes that cannot shift.
+  ## `(dce (roots …) (uses owner dep…)* (offers …) (initforwards own dep…)?)`.
+  ## No line info: the section describes symbols, not source positions, and
+  ## the bytes it does not write are bytes that cannot shift.
   dest.addParLe globalTags.registerTag(dceName)
   addSymList dest, rootName, a.roots
 
@@ -128,9 +145,14 @@ proc addDceSection(dest: var TokenBuf; a: ModuleAnalysis) =
     dest.addParRi()
 
   addSymList dest, offerName, a.offers
+  if a.initForwards.len > 0:
+    # In import order, not name order: it is the order the init procs run in.
+    dest.addParLe globalTags.registerTag(initForwardsName)
+    for s in a.initForwards: dest.addSymUse s
+    dest.addParRi()
   dest.addParRi()
 
-proc withDceSection*(buf: var TokenBuf): TokenBuf =
+proc withDceSection*(buf: var TokenBuf; initForwards: seq[SymId] = @[]): TokenBuf =
   ## Returns the module's `(stmts …)` with its DCE analysis spliced in as the
   ## first statement, which is where `readModuleAnalysis` expects to find it.
   ## Riding along in the `.x.nif` rather than in a `.dce.nif` of its own: the
@@ -138,7 +160,7 @@ proc withDceSection*(buf: var TokenBuf): TokenBuf =
   ## second write per module for information the reader can reach by parsing
   ## one subtree.
   var probe = beginRead(buf)
-  var a = ModuleAnalysis()
+  var a = ModuleAnalysis(initForwards: initForwards)
   tr probe, a, SymId(0)
 
   result = createTokenBuf(buf.len + 64)
@@ -173,6 +195,7 @@ proc readModuleAnalysis*(infile: string): ModuleAnalysis =
   let depTag = globalTags.registerTag(depName)
   let offerTag = globalTags.registerTag(offerName)
   let rootTag = globalTags.registerTag(rootName)
+  let initForwardsTag = globalTags.registerTag(initForwardsName)
   n.into:                                       # (dce ...)
     while n.hasMore:
       if not n.isTagLit:
@@ -204,5 +227,13 @@ proc readModuleAnalysis*(infile: string): ModuleAnalysis =
               skip n
             else:
               raiseAssert infile & ": expected Symbol"
+      elif n.cursorTagId == initForwardsTag:
+        n.into:                                 # (initforwards ...)
+          while n.hasMore:
+            if n.kind == Symbol:
+              result.initForwards.add n.symId
+              skip n
+            else:
+              raiseAssert infile & ": expected Symbol"
       else:
-        raiseAssert infile & ": expected (roots|uses|offers)"
+        raiseAssert infile & ": expected (roots|uses|offers|initforwards)"

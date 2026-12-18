@@ -2804,9 +2804,6 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
       initDest.addParRi()   # close asgn
   c.dynlibs = move dynlibs
 
-func initProcName(moduleSuffix: string): string =
-  "`ini.0." & moduleSuffix
-
 proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; importedSuffixes: seq[string]) =
   ## Generate an explicit init proc for this module that:
   ## 1. Guards against double-initialization
@@ -3321,13 +3318,24 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
   cdest.add toplevels
   cdest.add c.pending
 
-  # Generate the init proc after all other code so NIFC places it last
-  # in the C file, after all function definitions it may call.
   let importedSuffixes = c.importedModuleSuffixes
-  genInitProc(c, cdest, rootInfo, importedSuffixes)
-  cdest.add dynlibInit
-  cdest.add c.initBody
-  genInitProcEnd(c, cdest, rootInfo)
+  var initForwards = newSeq[SymId](0)
+  if isMain or dynlibInit.len > 0 or c.initBody.len > 0:
+    # Generate the init proc after all other code so NIFC places it last
+    # in the C file, after all function definitions it may call.
+    genInitProc(c, cdest, rootInfo, importedSuffixes)
+    cdest.add dynlibInit
+    cdest.add c.initBody
+    genInitProcEnd(c, cdest, rootInfo)
+  else:
+    # The module has nothing to run at startup. An init proc would only call
+    # the init procs of its imports, so it gets none, and no guard. Its
+    # importers call the init procs of its imports themselves: `dce2` rewrites
+    # their calls, from what is recorded here (`ModuleAnalysis.initForwards`).
+    # The main module always has an init proc, which the entry point calls.
+    initForwards.add pool.symId(initProcName(c.main))
+    for suffix in importedSuffixes:
+      initForwards.add pool.symId(initProcName(suffix))
 
   if isMain:
     case appType
@@ -3343,7 +3351,7 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
   # buffer we are about to write — after the optimizer, whose splices decide
   # which calls survive to be counted. `dceLive` reads that one subtree back
   # and never touches the body, so the analysis costs no file of its own.
-  var withDce = withDceSection(outputBuf)
+  var withDce = withDceSection(outputBuf, initForwards)
   try:
     writeFile withDce, destfileName
   except:
