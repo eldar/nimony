@@ -1019,7 +1019,9 @@ proc incrementalTests*() =
   # call the init procs it would have called (#3540). That is in its index,
   # so a module that gains or loses startup code must reach every importer:
   # `initmain` imports `inittop`, which has none, and `inittop` imports
-  # `initmid`, which is edited.
+  # `initmid`, which is edited. A global without a value is startup code only
+  # when its type has a `=wasMoved` to call (#3555): `initplain` has none,
+  # `inithooked` has it for an object with RTTI.
   block:
     inc phases
     let initRoot = "nimcache" / "incremental-init"
@@ -1027,8 +1029,15 @@ proc incrementalTests*() =
     createDir initRoot
     writeFile initRoot / "initleaf.nim", "import std/syncio\necho \"leaf\"\n"
     writeFile initRoot / "inittop.nim", "import initmid\nproc initTopProc*(): int = initMidProc()\n"
+    writeFile initRoot / "initplain.nim",
+      "type Place = object\n  x, y: int\nvar place: Place\nvar cells: array[3, Place]\n" &
+      "proc initPlainProc*(): int =\n  {.cast(assumeSync).}: result = place.x + cells[1].y\n"
+    writeFile initRoot / "inithooked.nim",
+      "type Shape = object of RootObj\nvar shape: Shape\n" &
+      "proc initHookedProc*(): bool =\n  {.cast(assumeSync).}: result = shape of Shape\n"
     writeFile initRoot / "initmain.nim",
-      "import std/syncio\nimport inittop\necho \"main \", initTopProc()\n"
+      "import std/syncio\nimport inittop, initplain, inithooked\n" &
+      "echo \"main \", initTopProc() + initPlainProc(), \" \", initHookedProc()\n"
     let midCode = "import initleaf\nproc initMidProc*(): int = 3\n"
     let initCmd = nimony.quoteShell & " c -r --silentMake --nimcache:" &
                   (initRoot / "cache").quoteShell & " " & (initRoot / "initmain.nim").quoteShell
@@ -1047,14 +1056,18 @@ proc incrementalTests*() =
              "init-" & label & ": expected '" & expected & "', got: " & output.strip
       expect not hexedOf("initTopProc").contains("iniGuard"),
              "init-" & label & ": inittop has an init proc"
+      expect not hexedOf("initPlainProc").contains("iniGuard"),
+             "init-" & label & ": initplain has an init proc"
+      expect hexedOf("initHookedProc").contains("iniGuard"),
+             "init-" & label & ": inithooked's init proc is missing"
       expect hexedOf("initMidProc").contains("iniGuard") == midHasInit,
              "init-" & label & ": initmid's init proc " &
              (if midHasInit: "is missing" else: "is there")
-    runInit("cold", midCode, "leaf\nmain 3", false)
+    runInit("cold", midCode, "leaf\nmain 3 true", false)
     sleep 1100
-    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3", true)
+    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3 true", true)
     sleep 1100
-    runInit("lose", midCode, "leaf\nmain 3", false)
+    runInit("lose", midCode, "leaf\nmain 3 true", false)
 
   let dt = epochTime() - t0
   if failures.len > 0:
