@@ -803,10 +803,13 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
   if c.phase == SemcheckBodies and not c.hasStartupCode and
+      c.inGenericDefinition == 0 and
       readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS} and
       not hasStaticInit(c, readonlyCursorAt(dest, declStart)):
     # hexer moves the initializer into the init proc, of a routine's
-    # `.global` too (xelim hoists it to module scope)
+    # `.global` too (xelim hoists it to module scope). That of a generic
+    # routine or a template is the instantiating module's, where this runs
+    # again for the instance.
     c.hasStartupCode = true
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
