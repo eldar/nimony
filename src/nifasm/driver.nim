@@ -12,7 +12,8 @@
 ## bodies, then hand the finished buffer to whichever image writer the target
 ## calls for. Dead-code elimination falls out of the order: only a symbol
 ## something referenced is ever given a body (`processReachableSymbols`), so a
-## bundled module contributes exactly what is used of it.
+## bundled module contributes exactly what is used of it. What the program exports
+## counts as used when the result is an object (`core/exports.nim`).
 ##
 ## The synthesized entry stubs live here too — the FS-setup prologue on x86-64,
 ## the argc/argv/envp one on Linux/AArch64, the argument-supplying one on
@@ -22,7 +23,7 @@
 import std / [tables, sets, os, syncio]
 import nifcore, nifcoreparse, nifmodules
 import "../lib" / [nifreader]
-import core / [context, sem, cursors, typesem, modules, 
+import core / [context, sem, cursors, typesem, modules, exports, 
                tags, model, tagconv, decls, tagpool, stackslots, relocs,
                buffers, gvarlayout]
 import x64/encoder as x86
@@ -606,9 +607,13 @@ proc writeFirmware(ctx: var GenContext; outfile: string; memMap: elf32.MemoryMap
   of Cpu.Amd64, Cpu.Arm64:
     quit "nifasm: no firmware image layout for " & $ctx.target.cpu
 
-proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
+proc assemble*(filename, outfile: string; modules: seq[string] = @[];
+               symMap = false; emitObj = false;
                listing = ""; debugInfo = true;
                memMap = elf32.defaultMemoryMap(); imageBase = 0'u64) =
+  ## `filename` is the main module's file. `modules` names the program's other
+  ## modules: an object also has what they export (`collectForeignExports`).
+  ## Whatever else is needed of them is found by following names.
   var buf = parseFromFile(filename, sharedTags = asmTags)
   # The main module's pool is shared with every foreign module (getDecl is passed
   # `ctx.pool`), so a `SymId` from ANY cursor is a valid key in the one scope table.
@@ -750,6 +755,7 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
   # This marks symbols as used via lookupWithAutoImport when they are referenced
   var n = beginRead(ctx.modules.getOrQuit(MainModuleName).buf)
   pass2(n, ctx)
+  if emitObj: collectForeignExports(ctx, modules, n)
   findOsHooks(ctx)
 
   # Process all pending symbols (both main module and foreign modules)

@@ -195,7 +195,10 @@ const
     # A C callee owes only the low 32 bits of an `int` (#3304): the result of a
     # call through a `cdecl` proc pointer read -9996 as 4294957300, and a `cdecl`
     # callback's narrow parameters arrived with their upper half zeroed.
-    "tests/nimony/foreignnarrow/tforeignnarrow"
+    "tests/nimony/foreignnarrow/tforeignnarrow",
+    # C code that uses what the program exports with `exportc` (#3618): nifasm
+    # wrote no symbol but `main`, and dropped the exports that no Nim code used.
+    "tests/nimony/foreignexport/tforeignexport"
   ]
 
   NativeTestFiles* = [

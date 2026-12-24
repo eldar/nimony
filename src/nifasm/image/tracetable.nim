@@ -43,7 +43,8 @@
 ## defines ITSELF rather than reading out of a module lives here, so arkham can
 ## import one leaf module to spell them and there is one list to consult before
 ## adding another. The thread-local ones are `appendTlsSize`'s and
-## `allocTlsSlotX64`'s, not the table's.
+## `allocTlsSlotX64`'s, not the table's. `ExportsSymbol` goes the other way:
+## arkham defines it in each module, and nifasm looks for it there.
 
 import std / algorithm
 
@@ -92,6 +93,9 @@ const
     ## path picks GS and treats the offset as the TEB displacement rather than a
     ## slot in a block nifasm laid out.
   TebTlsPtrOffset* = 0x58
+  ExportsSymbol* = "`exports.0"
+    ## The `(exports …)` table of a module, minus the module suffix. arkham
+    ## writes one for a module that exports anything (`programs.exportedName`).
 
 type
   TraceProc* = object

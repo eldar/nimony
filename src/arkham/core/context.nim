@@ -30,6 +30,7 @@ import diag                               # `userName`: the spelling a DIAGNOSTI
 
 import regbind
 import "../../nifasm/core/model"         # X64Inst: the fused-compare tag
+from "../../nifasm/image/tracetable" import ExportsSymbol
 
 type
   StmtFlag* = enum
@@ -562,6 +563,19 @@ proc adoptProgram*(g: var CodeGen) =
     # or is inlined as an immediate, so counting its uses buys a gp nothing.
     # Nor does an importc one: a C constant the atomics intrinsics take by value.
     if d.stmtKind == GvarS and nm notin g.prog.importcGvars: g.gvarNames.incl nm
+
+proc emitExports*(g: var CodeGen) =
+  ## `(exports :D (exportc "name" S)*)`: the module's exports, for the linker.
+  ## The firmware targets write none: their image is all the code there is on the
+  ## machine, so nothing outside of it could use a C name.
+  if g.prog.exports.len == 0: return
+  g.ab.tree ExportsD:
+    g.ab.symDef ExportsSymbol & "." & g.prog.thisModuleSuffix
+    for i in 0 ..< g.prog.exports.len:
+      let e = g.prog.exports[i]
+      g.ab.tree ExportcD:
+        g.ab.str e.extName
+        g.ab.sym e.asmName
 
 proc lengSym*(g: CodeGen; name: string): SymId {.inline.} =
   ## `programs.lengSym` on the emitter's own program — see there.

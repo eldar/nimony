@@ -456,6 +456,7 @@ proc generateA64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.mainTypeList.len:
       let (name, decl) = g.prog.mainTypeList[i]
       g.genType(name, decl)
+    g.emitExports()
     let globalDecls = g.prog.globalsInOrder()
     for (name, decl) in globalDecls:
       g.genGlobal(name, decl)

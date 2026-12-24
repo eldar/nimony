@@ -382,6 +382,7 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
       for i in 0 ..< g.prog.externOrder.len:
         let ex = g.prog.externOrder[i]
         g.emitSysvExtproc(ex)
+    g.emitExports()
     let globalDecls = g.prog.globalsInOrder()
     for (name, decl) in globalDecls:
       g.genGlobal(name, decl)

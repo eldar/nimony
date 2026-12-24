@@ -25,9 +25,10 @@
 ## a global's initializer or a `dataConst`
 ## ==========================================  =================================
 ##
-## There is no entry stub: crt's `_start` calls the global `main` (the program's
-## entry proc) with argc/argv/envp in rdi/rsi/rdx, which is `main.0`'s own
-## signature. And nifasm does not own the thread pointer — libc does. The
+## What the program exports (`core/exports.nim`) becomes the object's global
+## symbols. There is no entry stub: crt's `_start` calls the export `main` (the
+## program's entry proc) with argc/argv/envp in rdi/rsi/rdx, which is `main.0`'s
+## own signature. And nifasm does not own the thread pointer — libc does. The
 ## program's thread-locals are one `.tdata` section, i.e. one module of the
 ## executable's static TLS block, reached through `R_X86_64_TPOFF32`.
 ##
@@ -79,9 +80,9 @@ const
   R_AARCH64_TLSLE_ADD_TPREL_HI12 = 549'u32
   R_AARCH64_TLSLE_ADD_TPREL_LO12_NC = 551'u32
 
-  SymText = 1       # the local symbols every object has, in `.symtab` order
-  SymData = 2
-  SymTls = 3
+  SymText = SecText # the local symbols every object has, in `.symtab` order: one
+  SymData = SecData # for each section, with the section's own number
+  SymTls = SecTdata
 
 type
   ObjWriter = object
@@ -90,7 +91,7 @@ type
     relaText: seq[Elf64_Rela]
     relaData: seq[Elf64_Rela]
     labelPos: Table[int, int]
-    undef: Table[string, int]    # external name -> symbol index
+    globals: Table[string, int]  # external name -> symbol index
     abs64: uint32                # the target's 64-bit absolute relocation
 
 proc addName(w: var ObjWriter; name: string): Elf64_Word =
@@ -140,11 +141,26 @@ proc absReloc(w: var ObjWriter; a: GenContext; sec: int;
     if sec == SecData: w.relaData.add rela(offset, s, w.abs64, addend)
     else: w.relaText.add rela(offset, s, w.abs64, addend)
 
-proc undefSym(w: var ObjWriter; extName: string): int =
-  result = w.undef.getOrDefault(extName, -1)
+proc addExport(w: var ObjWriter; a: GenContext; e: Export) =
+  var found = true
+  var place = (SymTls, int64(e.sym.offset))
+  if e.sym.kind != skTvar: place = w.target(a, e.sym, found)
+  if not found: quit "nifasm: the exported `" & e.name & "` has no address"
+  let typ = case e.sym.kind
+            of skProc: STT_FUNC
+            of skTvar: STT_TLS
+            else: STT_OBJECT
+  let size = if e.sym.kind in {skGvar, skTvar}: asmSizeOf(e.sym.typ) else: 0
+  w.globals[e.name] = w.addSym(e.name, STB_GLOBAL, typ, place[0],
+                               uint64(place[1]), uint64(size))
+
+proc externSym(w: var ObjWriter; extName: string): int =
+  ## The symbol an extern binds to: the program's own export of that name if it
+  ## has one, otherwise an undefined symbol for the linker to find.
+  result = w.globals.getOrDefault(extName, -1)
   if result < 0:
     result = w.addSym(extName, STB_GLOBAL, STT_NOTYPE, 0, 0, 0)
-    w.undef[extName] = result
+    w.globals[extName] = result
 
 proc addBytes[T](dest: var seq[byte]; x: T) =
   let at = dest.len
@@ -205,9 +221,7 @@ proc writeElfObject*(a: var GenContext; outfile: string) {.canRaise.} =
         discard w.addSym(p.name, STB_LOCAL, STT_FUNC, SecText, uint64(p.start),
                          uint64(p.stop - p.start))
   let firstGlobal = w.syms.len
-  if a.entrySym != nil and w.labelPos.hasKey(a.entrySym.offset):
-    discard w.addSym("main", STB_GLOBAL, STT_FUNC, SecText,
-                     uint64(w.labelPos.getOrDefault(a.entrySym.offset)), 0)
+  for e in a.exports: w.addExport(a, e)
 
   # ── .text relocations ──────────────────────────────────────────────────────
   if a64:
@@ -229,7 +243,7 @@ proc writeElfObject*(a: var GenContext; outfile: string) {.canRaise.} =
     # An extern's `bl` placeholder: the linker supplies the target, or a PLT stub.
     for ext in a.extProcs:
       if ext.callSites.len > 0:
-        let s = w.undefSym(ext.extName)
+        let s = w.externSym(ext.extName)
         for cs in ext.callSites:
           w.relaText.add rela(cs, s, R_AARCH64_CALL26, 0)
     # A thread-local's offset from the thread pointer (`sym.offset` in nifasm's
@@ -251,7 +265,7 @@ proc writeElfObject*(a: var GenContext; outfile: string) {.canRaise.} =
       let slot = int(r.target)
       if not extBySlot.hasKey(slot):
         quit "nifasm: --emit-obj: an external call through an unknown slot"
-      let s = w.undefSym(extBySlot.getOrDefault(slot))
+      let s = w.externSym(extBySlot.getOrDefault(slot))
       w.relaText.add rela(r.position + 2, s, R_X86_64_GOTPCRELX, -4)
   # A thread-local's disp32 holds its offset in nifasm's block, which is its offset
   # in `.tdata` too: that is the addend.

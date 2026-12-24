@@ -309,11 +309,11 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
   # THE plan (see abi.nim): register indices / name ordinals below read it.
   # rdi = hidden result ptr for a >16B return; floats consume xmm0–7, not GPRs.
   let plan = planCall(g.entryMd, paramSlots(g.prog, c), g.retIndirect)
-  # A proc foreign code may call (a C convention, `isCConvProc`) receives a narrow
+  # A proc foreign code may call (`isForeignEntry`) receives a narrow
   # integer with UNDEFINED upper bits: `mov edi, -5` is how gcc passes `-5` to an
   # `int` parameter, and it zeroes rdi's upper half. arkham's own callers pass the
   # extended form (`sameRegRepr`), so only these entries re-extend.
-  let foreignEntry = isCConvProc(g.prog, decl)
+  let foreignEntry = isForeignEntry(g.prog, decl)
   template normalizeNarrow(r: Reg; t: Cursor) =
     if foreignEntry:
       let sl = slotOf(g.prog, t)

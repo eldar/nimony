@@ -826,6 +826,30 @@ The module system enables dead code elimination for both main module and foreign
 
 This means unused functions, types, and globals from both the main module and foreign modules are never generated, reducing binary size.
 
+### Exports
+
+A module can give its symbols names for code outside the program:
+
+```nifasm
+(exports :`exports.0.othermodule
+  (exportc "from_nim" foo.0.othermodule)
+  (exportc "nim_counter" counter.0.othermodule)
+)
+```
+
+Each `(exportc N S)` says that the proc, global, constant or thread-local `S` has the external name `N`, spelled as the system linker spells it. It is the opposite of an `(extproc …)`, which gives an outside symbol a name in the program. A module has at most one such table, always under the name `` `exports.0 ``.
+
+The table matters for a relocatable object (`--emit-obj`). Code that nifasm never sees can use every exported name, so in an object:
+
+- Every exported symbol is a starting point of dead code elimination, like the entry point.
+- Every exported symbol becomes a global symbol of the object. The entry is one of them: the C runtime calls it as `main`.
+- An extern (`(extproc …)`) whose external name the program exports itself is bound to that export.
+- Two exports of the same name are an error.
+
+An imported module can export something that no other module refers to, so following names does not find it. `nifasm --emit-obj` therefore takes all modules of the program on its command line, the main module first, and looks up the table of each one in the module's index.
+
+In an executable the exports have no effect. Nobody can look up a name in it, so what only an export would keep alive is dead code.
+
 ### Module File Resolution
 
 When loading a foreign module, nifasm searches for module files in the following order:

@@ -34,6 +34,8 @@
 ## field holds, so every site below is written with its offset in the section it
 ## is relative to.
 ##
+## What the program exports (`core/exports.nim`) becomes a global symbol.
+##
 ## There is no entry stub and no TLS directory: the crt's `mainCRTStartup` calls the
 ## global `main` (`setupWinCrtMain`, an adapter from the Win64 convention to
 ## `main.0`'s), and the crt's `_tls_used` describes a template that the linker
@@ -102,7 +104,7 @@ type
   ObjWriter = object
     secs: seq[CoffSection]
     syms: seq[ObjSym]         # after the section symbols (two records each)
-    undef: Table[string, int]
+    globals: Table[string, int]  # external name -> symbol index
 
 proc le16(dest: var seq[byte]; x: uint16) =
   dest.add byte(x and 0xFF); dest.add byte(x shr 8)
@@ -128,11 +130,13 @@ proc addSym(w: var ObjWriter; s: ObjSym): int =
   result = w.symIndex(w.syms.len)
   w.syms.add s
 
-proc undefSym(w: var ObjWriter; name: string): int =
-  result = w.undef.getOrDefault(name, -1)
+proc externSym(w: var ObjWriter; name: string): int =
+  ## The symbol an extern binds to: the program's own export of that name if it
+  ## has one, otherwise an undefined symbol for the linker to find.
+  result = w.globals.getOrDefault(name, -1)
   if result < 0:
     result = w.addSym(ObjSym(name: name, class: ClassExternal, typ: TypeFunction))
-    w.undef[name] = result
+    w.globals[name] = result
 
 proc addName(dest, strtab: var seq[byte]; name: string) =
   ## An 8-byte short name, or `0, offset` into the string table.
@@ -210,6 +214,17 @@ proc writeCoffObject*(a: var GenContext; outfile: string) {.canRaise.} =
     else:
       found = false
 
+  # ── exports ────────────────────────────────────────────────────────────────
+  # Before the relocations, so that an extern of the same name binds to them.
+  for e in a.exports:
+    var found = true
+    var place = (secTls, uint64(e.sym.offset))
+    if e.sym.kind != skTvar: place = target(e.sym, found)
+    if not found: quit "nifasm: the exported `" & e.name & "` has no address"
+    w.globals[e.name] = w.addSym(ObjSym(
+      name: e.name, value: uint32(place[1]), section: place[0] + 1,
+      typ: (if e.sym.kind == skProc: TypeFunction else: 0'u16), class: ClassExternal))
+
   # ── .data image ────────────────────────────────────────────────────────────
   for it in a.bssInits:
     for i in 0 ..< it.size:
@@ -235,7 +250,7 @@ proc writeCoffObject*(a: var GenContext; outfile: string) {.canRaise.} =
         quit "nifasm: --emit-obj: the TLS index is read by an unexpected instruction"
       text[pos] = text[pos] and not 0x08'u8
       text.put32(pos + 3, 0)
-      reloc(secText, pos + 3, w.undefSym(TlsIndexName), RelRel32)
+      reloc(secText, pos + 3, w.externSym(TlsIndexName), RelRel32)
     else:
       text.put32(pos + 3, uint32(sym.size))
       reloc(secText, pos + 3, sectionSym(secData), RelRel32)
@@ -252,11 +267,11 @@ proc writeCoffObject*(a: var GenContext; outfile: string) {.canRaise.} =
       let pos = r.position
       text.put32(pos + 2, 0)
       if ext.libOrdinal > 0:
-        reloc(secText, pos + 2, w.undefSym("__imp_" & ext.extName), RelRel32)
+        reloc(secText, pos + 2, w.externSym("__imp_" & ext.extName), RelRel32)
       else:
         text[pos] = 0x67'u8                          # addr32 (a no-op prefix here)
         text[pos + 1] = 0xE8'u8                      # call rel32
-        reloc(secText, pos + 2, w.undefSym(ext.extName), RelRel32)
+        reloc(secText, pos + 2, w.externSym(ext.extName), RelRel32)
   # The stub's `.tls$` and `_tls_start` addresses, whose difference it stores in
   # `winTlsDeltaSym` (a `gvarSites` entry above).
   let (tlsPos, startPos) = a.winTlsSites
@@ -264,7 +279,7 @@ proc writeCoffObject*(a: var GenContext; outfile: string) {.canRaise.} =
     text.put32(tlsPos + 3, 0)
     reloc(secText, tlsPos + 3, sectionSym(secTls), RelRel32)
     text.put32(startPos + 3, 0)
-    reloc(secText, startPos + 3, w.undefSym(TlsStartName), RelRel32)
+    reloc(secText, startPos + 3, w.externSym(TlsStartName), RelRel32)
   # Symbol-address fields inside a rodata blob.
   for it in a.rodataSymInits:
     if labelPos.hasKey(it.labelId):

@@ -109,6 +109,10 @@ type
                              ## allocator would have spilled has nowhere to go, so the
                              ## body must be one that declares all of them.
 
+  Export* = object           ## one `(exportc N S)`: see `exportedName`
+    extName*: string         ## the C name, as the linker spells it
+    asmName*: SymId          ## what it names in the asm-NIF
+
   SyscallProc* = object
     asmName*: SymId          ## the `(syproc …)` symbol name (e.g. `mmap.0`)
     decl*: Cursor            ## the importc proc decl (source of params + return type)
@@ -126,6 +130,8 @@ type
                                             ## this one calls (e.g. after cross-module inlining):
                                             ## not declared here, only the source of a call's
                                             ## variadic shape decl (`variadicTarget`)
+    exports*: seq[Export]                   ## what the main module exports, in declaration
+                                            ## order; the entry is one, as C's `main`
     callTarget*: Table[SymId, CallTarget]   ## Leng proc symbol → how to call it
     instrTarget*: Table[SymId, InstrTarget] ## Leng proc symbol → which instruction(s)
                                             ## an `(instr …)` on it emits
@@ -748,6 +754,45 @@ proc isCConvProc*(p: Program; decl: Cursor): bool =
     if c.hasMore and hasCConvPragma(c): return true
     while c.hasMore: skip c
 
+proc exportedName*(p: Program; decl: Cursor): string =
+  ## The C name by which code outside the program can reach this top-level
+  ## declaration, or "" if there is none. This is the one place that decides what
+  ## an `exportc` exports. The rule is the C backend's: every `exportc` declaration
+  ## has external linkage, except the ones it makes `static` (an `.inline` proc).
+  ##
+  ## Windows adds a condition. arkham's own convention is not the platform's there
+  ## (see `generateX64`), so C can only call a proc that has a C convention. Any
+  ## other proc stays unexported, and a C file that calls it does not link. The
+  ## alternative is a call that passes its arguments in the wrong registers.
+  result = ""
+  let isProc = decl.stmtKind == ProcS
+  var c = decl
+  c.into:
+    inc c                                     # the name
+    if isProc:
+      skip c                                  # params
+      skip c                                  # return type
+    if c.substructureKind == PragmasU:
+      var exported = true
+      c.into:
+        while c.hasMore:
+          case c.pragmaKind
+          of ExportcP:
+            c.into:
+              if c.hasMore: (result = strVal(c); inc c)
+          of InlineP, StaticP, ImportcP:
+            exported = false
+            skip c
+          else: skip c
+      if not exported: result = ""
+    while c.hasMore: skip c
+  if isProc and (p.windows or p.efi) and not isCConvProc(p, decl): result = ""
+
+proc isForeignEntry*(p: Program; decl: Cursor): bool =
+  ## May code that arkham did not generate call this proc? Either it has a C
+  ## convention, so that its address can be handed out, or C knows it by name.
+  isCConvProc(p, decl) or exportedName(p, decl).len > 0
+
 proc isForeignAbiProctype*(p: Program; c: Cursor): bool =
   ## Does a call THROUGH this `(proctype . Params RetType Pragmas)` leave the image?
   ##
@@ -821,6 +866,11 @@ proc entryReturns*(p: Program): bool {.inline.} =
   ## thunk, crt's `_start`), rather than being jumped to by the kernel and ending in
   ## an `exit_group` trap (a freestanding Linux image).
   p.windows or p.crtEntry or p.efi or p.freestanding
+
+proc linkerName(p: Program; cname: string): string =
+  ## A C name as the system linker spells it: Mach-O puts an underscore in front
+  ## of every C symbol, PE and ELF do not.
+  if p.darwin: "_" & cname else: cname
 
 proc extprocAsmName*(cname, module: string): string =
   ## The asm symbol for the extern declaration of the C function `cname`:
@@ -957,6 +1007,18 @@ proc orderTypesByEmbedding(list: var seq[(SymId, Cursor)]) =
   for i in 0 ..< list.len: visit(i, list, index, state, ordered)
   list = ordered
 
+proc gvarAsmName*(p: Program; sym: SymId): SymId =
+  ## The asm-NIF symbol for a global reference: an importc/exportc gvar uses its
+  ## bare C name (shared root-scope linkage across bundled modules); any other
+  ## global keeps its fully-qualified NIF name.
+  result = p.gvarCName.getOrDefault(sym, NoTypeSym)
+  if result == NoTypeSym: result = sym
+
+proc addExport(p: var Program; decl: Cursor; asmName: SymId) =
+  let name = exportedName(p, decl)
+  if name.len > 0:
+    p.exports.add Export(extName: linkerName(p, name), asmName: asmName)
+
 proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
               darwin = false; windows = false; crtEntry = false;
               freebsd = false; facts: seq[string] = @[]; efi = false;
@@ -1081,6 +1143,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
             elif gImportc.len > 0 and gImportc in CLinkageGvars:
               result.gvarCName[nm] = result.lengSym(gImportc & ".0")
               result.importcOnlyGvars.incl nm
+          result.addExport gStart, result.gvarAsmName(nm)
           while gc.hasMore: skip gc           # drain so `into` stays balanced
         skip c
       elif c.stmtKind == ProcS:
@@ -1149,10 +1212,8 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           # module-LOCAL and leave it out of the `.index` — unresolvable when this
           # module is a foreign module of a bundle. See `extprocAsmName`.
           let asmN = result.lengSym(extprocAsmName(importcN, thisModuleSuffix(result)))
-          # The external symbol as the linker spells it: Mach-O prefixes every C
-          # symbol with an underscore, PE and ELF do not.
           result.externOrder.add Extern(asmName: asmN, decl: procStart, dll: dllN,
-                                        extName: (if darwin: "_" & importcN else: importcN))
+                                        extName: linkerName(result, importcN))
           # A Windows extern is called DECLARATIVELY (`(arg pN)` against the signature
           # its `(extproc …)` decl carries) — see `emitWinExtproc`. That is what gives
           # the 5th+ argument of e.g. `WriteFile` a checked stack slot above the Win64
@@ -1166,10 +1227,10 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           result.needsLibSystem = true
         else:
           # The program entry is the C `main` (`exportc "main"`). Every OTHER
-          # exported proc (`exportc "nimStrDestroy"`, …) is an ordinary proc whose
-          # C name is irrelevant to this self-contained image — it must keep its
-          # NIF name `pname` so cross-module calls (e.g. `=destroy.2.<mod>`) resolve.
-          # (The old `exportcN.len > 0` test wrongly renamed all of them to `main.0`.)
+          # exported proc (`exportc "nimStrDestroy"`, …) is an ordinary proc: it
+          # keeps its NIF name `pname`, so that cross-module calls (e.g.
+          # `=destroy.2.<mod>`) resolve. Its C name is a second name for the same
+          # code, which only the outside world uses (`exportedName`).
           let entry = exportcN == "main"
           let asmN = if entry: result.lengSym("main.0") else: pname
           result.callTarget[pname] = CallTarget(asmName: asmN, extern: false,
@@ -1182,6 +1243,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                                                 foreignAbi: isWin64AbiProc(result, procStart))
           result.procs.add ProcInfo(asmName: asmN, decl: procStart, isEntry: entry,
                                     isAsm: asmProc, isNaked: nakedProc, irqName: irqN)
+          result.addExport procStart, asmN
       else:
         skip c
   # Emit the entry proc first so it begins the text section.
@@ -1271,13 +1333,6 @@ proc lookupForeignDecl*(p: var Program; sym: SymId; found: var bool): Cursor =
   p.requestedForeign.add (sym, result)
   found = true
 
-proc gvarAsmName*(p: Program; sym: SymId): SymId =
-  ## The asm-NIF symbol for a global reference: an importc/exportc gvar uses its
-  ## bare C name (shared root-scope linkage across bundled modules); any other
-  ## global keeps its fully-qualified NIF name.
-  result = p.gvarCName.getOrDefault(sym, NoTypeSym)
-  if result == NoTypeSym: result = sym
-
 proc isForeignSym*(p: Program; sym: SymId): bool =
   ## True if `sym`'s qualified module is a DIFFERENT module than the one being
   ## compiled (so it must be resolved via its owning module, not the local tables).
@@ -1353,7 +1408,7 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
     let fixed = fixedParamCount(declCur)
     if fixed >= 0 and externOf(p, asmN).asmName == NoSymId:
       p.foreignVarargs.add Extern(asmName: asmN, decl: declCur, dll: dllN,
-                                  extName: (if p.darwin: "_" & importcN else: importcN))
+                                  extName: linkerName(p, importcN))
     result = CallTarget(asmName: asmN, extern: true, retFloat: retFloat,
                         isVarargs: fixed >= 0, fixedParams: fixed,
                         retType: retType, sigType: sigType,

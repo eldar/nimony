@@ -1,0 +1,25 @@
+(.nif27)
+(stmts
+ (gvar :state.0.exports_lib
+  (pragmas
+   (exportc "lib_state"))
+  (i 32) 7)
+ (proc :fromLib.0.exports_lib
+  (params
+   (param :a.0 . (i 8))
+   (param :b.0 . (i 32)))
+  (i 64)
+  (pragmas
+   (exportc "from_lib")
+   (cdecl))
+  (stmts
+   (ret
+    (add (i 64)
+     (mul (i 64) (conv (i 64) a.0) 10)
+     (conv (i 64) b.0)))))
+ (proc :eight.0.exports_lib (params) (i 32)
+  (pragmas
+   (exportc "eight")
+   (cdecl))
+  (stmts
+   (ret 8))))

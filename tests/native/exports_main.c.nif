@@ -1,0 +1,26 @@
+(.nif27)
+(stmts
+ (proc :fromMain.0.exports_main
+  (params
+   (param :x.0 . (i 32)))
+  (i 32)
+  (pragmas
+   (exportc "from_main")
+   (cdecl))
+  (stmts
+   (ret (add (i 32) x.0 1))))
+ (proc :drive.0.exports_main (params) (i 32)
+  (pragmas
+   (importc "drive")
+   (cdecl)) (stmts .))
+ (proc :eightByName.0.exports_main (params) (i 32)
+  (pragmas
+   (importc "eight")
+   (cdecl)) (stmts .))
+ (proc :main.0.exports_main (params) (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :a.0 . (i 32) (call drive.0.exports_main))
+   (var :b.0 . (i 32) (call eightByName.0.exports_main))
+   (ret (add (i 32) a.0 b.0)))))

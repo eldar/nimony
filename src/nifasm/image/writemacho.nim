@@ -207,9 +207,12 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
     let sym = a.rootScope.lookup(name)
     if sym != nil: discard defOf(sym)
 
-  # An `_main` alias at the entry proc so the system crt can find it.
-  if a.entrySym != nil and labelPos.hasKey(a.entrySym.offset):
-    discard addDef("_main", macho.moText, uint64(labelPos.getOrQuit(a.entrySym.offset)))
+  # What the program exports, under the names C knows it by. `_main`, which the
+  # system crt calls, is one of them.
+  for e in a.exports:
+    let si = defOf(e.sym)
+    if si < 0: quit "nifasm: the exported `" & e.name & "` has no address"
+    discard addDef(e.name, syms[si].sec, syms[si].value)
 
   # --- relocations ---------------------------------------------------------------
   # The reloc loops below also pull their *defined* targets into the table via
@@ -247,18 +250,18 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
 
   let nDefined = syms.len  # everything added so far is defined; undefs come next
 
-  # Undefined symbols: one per external proc (deduplicated by external name).
-  var undefIndex = initTable[string, int]()
-  proc undefOf(extName: string): int {.closure.} =
-    result = undefIndex.getOrDefault(extName, -1)
+  # The symbol an extern binds to: the program's own export of that name if it has
+  # one, otherwise an undefined symbol for the linker to find.
+  proc externOf(extName: string): int {.closure.} =
+    result = defIndex.getOrDefault(extName, -1)
     if result < 0:
       result = syms.len
-      undefIndex[extName] = result
+      defIndex[extName] = result
       syms.add macho.MachOSym(name: extName, defined: false)
 
   # External calls: the BL placeholder at each call site → BRANCH26 to the undef sym.
   for ext in a.extProcs:
-    let si = undefOf(ext.extName)
+    let si = externOf(ext.extName)
     for cs in ext.callSites:
       textRels.add macho.MachORel(address: cs, symIdx: si, kind: macho.mrBranch26)
 

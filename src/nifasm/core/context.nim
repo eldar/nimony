@@ -115,6 +115,11 @@ type
     stubOffset*: int  # Offset in stub section
     callSites*: seq[int]  # Positions of BL instructions that call this proc
 
+  Export* = object
+    ## A symbol that an object offers to the code it is linked with; see `exports`.
+    name*: string     # External name, as the linker spells it
+    sym*: Symbol
+
   CallContextState* = enum
     Disabled, NormalCall, ExternalCall
 
@@ -308,6 +313,8 @@ type
                                 # where an extern without a dll operand binds
     extProcs*: seq[ExtProcInfo]  # External procs to bind: only the CALLED ones
     gotSlotCount*: int  # Number of GOT slots allocated
+    exports*: seq[Export]  # `--emit-obj` only: the object's global symbols
+    exportIndex*: Table[string, int]  # external name -> position in `exports`
     # Module system / dead code elimination
     pendingSymbols*: seq[SymId]  # Symbols pending code generation
     generatedSymbols*: HashSet[SymId]  # Symbols already generated
@@ -619,6 +626,8 @@ proc newGenContext*(mainPool: Pool; baseDir, thisModule: string;
     declaredLibs: @[],
     extProcs: @[],
     gotSlotCount: 0,
+    exports: @[],
+    exportIndex: initTable[string, int](),
     pendingSymbols: @[],
     generatedSymbols: initHashSet[SymId](),
     dedupTable: initTable[SymId, SymId](),
