@@ -678,9 +678,9 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   of NoDecl:
     discard "handle via `case instTag`"
   of TypeD, ProcD, ParamsD, ParamD, ResultD, ClobberD, LenientD,
-     ArchD, RodataD, GvarD, TvarD, ImpD, ExtprocD, SyprocD, RegsD,
-     InterruptsD, IrqD, LayoutD, FlashD, SramD, StacksD, HeapD,
-     NoinitD, CoreD:
+     ArchD, RodataD, GvarD, TvarD, ImpD, ExtprocD, ExportsD, ExportcD,
+     SyprocD, RegsD, InterruptsD, IrqD, LayoutD, FlashD, SramD, StacksD,
+     HeapD, NoinitD, CoreD:
     raiseAssert("Unhandled declaration tag: " & $declTag)
 
   # See the same step in `genInstX64`: an overflowing mnemonic's id is a leading

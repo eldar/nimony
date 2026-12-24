@@ -19,7 +19,7 @@
 
 import std / [tables, sets, algorithm, syncio]
 import nifcore
-import core / [context, sem, cursors, diagnostics, typesem, 
+import core / [context, sem, cursors, diagnostics, typesem, exports,
                emit, tags, model, tagconv, decls, stackslots, relocs,
                buffers]
 import image/dwarf                    # ProcUnwind: the per-proc CFI record
@@ -476,6 +476,8 @@ proc pass2*(n: Cursor; ctx: var GenContext) =
           handleLayout(n, ctx)
         of InterruptsD:
           handleInterrupts(n, ctx)
+        of ExportsD:
+          handleExports(n, ctx)
         of ImpD, ExtprocD, SyprocD:
           # Already handled in pass1, skip. A syproc emits no code: it is a
           # syscall's proctype + number, consulted by the `(syscall)`/`(svc)` marker.

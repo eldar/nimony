@@ -1679,7 +1679,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
     # Command for linking/archiving
     if c.cmd in {DoCompile, DoRun} and nativeSysLink:
       # Two commands: nifasm emits a relocatable object (it still bundles every
-      # module's `.asm.nif`, reachable from the main one via `(input 0 0)`), and
+      # module's `.asm.nif`; it gets all of them, the main one first, because it
+      # keeps what each module exports for C, used or not), and
       # the system linker combines that object with the `.compile`d foreign `.o`s
       # and any `-framework`/`-l` flags (passL) into the final executable.
       b.withTree "cmd":
@@ -1690,7 +1691,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
           b.addStrLit "-o:"
         b.withTree "input":
           b.addIntLit 0
-          b.addIntLit 0  # only the main module's .asm.nif on the command line
+          b.addIntLit -1  # every module's .asm.nif, the main one first
       b.withTree "cmd":
         b.addSymbolDef "link"
         b.addStrLit sysLinker
@@ -1928,8 +1929,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
             b.addStrLit exe
       elif nativeSysLink:
         # First nifasm bundles every module's `.asm.nif` into one relocatable
-        # object (it reads only the main one's path and pulls the rest by suffix;
-        # the others are listed purely to order them before nifasm runs).
+        # object.
         let nativeObj = c.config.objFile(c.rootNode.files[0], backend)
         b.withTree "do":
           b.addIdent "nifasmObj"

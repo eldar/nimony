@@ -5669,6 +5669,16 @@ With `-d:useLibc`, `importc` procs call libc rather than the kernel, and threads
 are pthreads. The allocator and the I/O layer stay Nimony's own, as with the C
 backend. See [install.md](install.md#runtime--duselibc-and-friends).
 
+The foreign code can use what the program declares `exportc`, with either backend.
+Give such a proc a C calling convention, usually `cdecl`: the native backend
+requires one on Windows.
+
+  ```nim
+  {.compile: "logic.c".}   # calls `int from_nim(int x);`
+
+  proc fromNim(x: cint): cint {.exportc: "from_nim", cdecl.} = x + 1
+  ```
+
 ### Build pragma
 
 `build` is *not* the way to compile foreign sources; that is the `compile`

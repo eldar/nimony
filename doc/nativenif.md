@@ -59,6 +59,13 @@ status), declares each `importc` as a SysV `(extproc …)` and calls libc for it
 rather than lowering it to a syscall. A static executable refuses an extern call
 instead of leaving it unbound.
 
+The other direction is `exportc`. arkham lists what a module exports in its
+`(exports …)` table, and nifasm makes each entry a global symbol of the object and
+keeps it whether or not Nim code uses it (doc/nifasm.md, *Exports*). The rule is the
+C backend's: an `.inline` proc is not exported, everything else that is `exportc`
+is. On Windows a proc also needs a C calling convention (`cdecl`, `stdcall`, …),
+because arkham's own convention is not the platform's there.
+
 Linux arm64 is the same pipeline (`arkham -a:linux_arm64 --crt`). A global's
 `adrp` is `R_AARCH64_ADR_PREL_PG_HI21` and its `add` or folded `ldr`/`str` the
 matching `_LO12_NC`, an extern's `bl` is `R_AARCH64_CALL26`, an absolute address

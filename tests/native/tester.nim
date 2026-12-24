@@ -681,6 +681,46 @@ proc crtTests(label, arch, linker, linkFlags, runner: string;
     inc passed
   echo passed, " / ", total, " arkham ", label, " crt tests successful"
 
+proc exportTests(label, arch, linker, linkFlags, runner: string) =
+  ## `exportc`, for the code a program is linked with (nim-lang/nimony#3618).
+  ##
+  ## `exports_host.c` calls and reads by name what two modules export. The main
+  ## module does not refer to the other one, `exports_lib`, so only its exports can
+  ## bring its code into the object. `exports_main` also calls one of them itself,
+  ## through an `importc` of the same name. The program returns
+  ## 1 (a proc of the main module) | 2 (one of `exports_lib`, with narrow
+  ## parameters) | 4 (its variable) + 8 (the proc called by its C name) = 15.
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "nimcache" / ("exports_" & label)
+  createDir workDir
+  proc asmOf(name: string): string =
+    result = quoteShell(workDir / (name & ".asm.nif"))
+    exec quoteShell(arkham) & " -a:" & arch & " --crt -o:" & result & " " &
+         quoteShell("tests" / "native" / (name & ".c.nif"))
+  let mainAsm = asmOf("exports_main")
+  let libAsm = asmOf("exports_lib")
+  let obj = workDir / "exports.o"
+  let exe = workDir / "exports.exe"
+  exec quoteShell(nifasm) & " --emit-obj -o:" & quoteShell(obj) & " " & mainAsm & " " & libAsm
+  exec quoteShell(linker) & linkFlags & " -o " & quoteShell(exe) & " " & quoteShell(obj) &
+       " " & quoteShell("tests" / "native" / "exports_host.c")
+  let (_, code) = if runner.len > 0: runProgram(runner, [exe]) else: runProgram(exe)
+  if code != 15:
+    quit "FAILURE " & label & " exports: exit code " & $code & " (want 15)"
+
+  # Two definitions of one name are an error, whichever modules they are in.
+  execExpectFailure(quoteShell(nifasm) & " --emit-obj -o:" & quoteShell(obj) & " " &
+                    mainAsm & " " & libAsm & " " & libAsm, "`lib_state` is exported twice")
+
+  # An executable has nobody to export to, so there an export keeps nothing alive.
+  let alone = asmOf("linux_crt_tvar_casejmp")
+  let image = workDir / "alone"
+  exec quoteShell(nifasm) & " -o:" & quoteShell(image) & " " & alone & " " & libAsm
+  if "fromLib" in readFile(if arch == "win_x64": image & ".exe" else: image):
+    quit "FAILURE " & label & " exports: an executable contains an unused exported proc"
+  echo "3 / 3 ", label, " export tests successful"
+
 proc arkhamWinCrtTests() =
   ## win_x64 linked with the C runtime: `arkham --crt`, `nifasm --emit-obj` (a COFF
   ## object), then MinGW's gcc as the system linker — the Windows twin of Linux's
@@ -704,6 +744,7 @@ proc arkhamWinCrtTests() =
       return
   crtTests("win64", "win_x64", gcc, "", runner,
            [("win_crt", 31), ("win_tls", 7), ("win_tvar_field", 41)])
+  exportTests("win64", "win_x64", gcc, "", runner)
 
 proc buildToolchain() =
   ## `bin/arkham` and `bin/nifasm`, built ONCE and BEFORE anything that runs them.
@@ -3150,6 +3191,7 @@ when defined(linux) and defined(amd64):
   # slot padding moves its `R_X86_64_TPOFF32` site.
   crtTests("linux", "x64", findExe("cc"), " -no-pie -pthread", "",
            [("linux_crt_tvar_casejmp", 42)])
+  exportTests("linux", "x64", findExe("cc"), " -no-pie -pthread", "")
 
 # The Win64 suites ask WINE to be the authority, and wine decides for itself
 # whether it can run an x86-64 PE on this host (it skips with a message when it is

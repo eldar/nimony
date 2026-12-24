@@ -1,6 +1,7 @@
 
 import std / [parseopt, strutils, parseutils, os, syncio, assertions]
 import driver
+from "../lib" / nifreader import extractModuleSuffix
 import image/elf32
 
 const
@@ -10,12 +11,17 @@ const
   (c) 2025 Andreas Rumpf
 
 Usage:
-  nifasm [options] file.nif
+  nifasm [options] file.nif [module.nif ...]
+
+file.nif is the program's main module. The modules it uses are found by name, in
+the same directory. `--emit-obj` needs the program's other modules on the command
+line as well: an object keeps what they export for C, used or not.
 
 Options:
   --output:file, -o:file    specify output file name (default: file)
   --emit-obj, -c            emit a relocatable object (.o) for the system linker
-                            instead of a standalone executable (macOS arm64 only)
+                            instead of a standalone executable (macOS arm64,
+                            Linux x86-64 and arm64, Windows x86-64)
   --symmap                  dump each generated proc's virtual address to stderr
                             (the static ELF carries no symbol table)
   --no-debug-info           omit the per-proc symbol names and unwind tables:
@@ -54,6 +60,7 @@ Options:
 
 proc handleCmdLine() =
   var filename = ""
+  var modules: seq[string] = @[]
   var outfile = ""
   var symMap = false
   var emitObj = false
@@ -101,6 +108,7 @@ proc handleCmdLine() =
     case kind
     of cmdArgument:
       if filename.len == 0: filename = key
+      else: modules.add extractModuleSuffix(key)
     of cmdLongOption, cmdShortOption:
       case key.normalize
       of "output", "o": outfile = val
@@ -139,7 +147,7 @@ proc handleCmdLine() =
   if outfile.len == 0:
     outfile = filename.changeFileExt(if emitObj: "o" else: "")
 
-  assemble(filename, outfile, symMap = symMap, emitObj = emitObj, listing = listing,
+  assemble(filename, outfile, modules, symMap = symMap, emitObj = emitObj, listing = listing,
            debugInfo = debugInfo, memMap = memMap, imageBase = imageBase)
 
 when isMainModule:
